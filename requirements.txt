@@ -1,0 +1,6 @@
+beautifulsoup4==4.12.3
+requests==2.32.3
+boto3==1.35.76
+
+# Local development and tests (not required in the Lambda runtime)
+pytest==8.3.4

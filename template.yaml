@@ -1,0 +1,110 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Serverless web scraping demo. A Python Lambda function fetches one public
+  catalogue page from books.toscrape.com, extracts book listings, and writes
+  JSON results to a private S3 bucket.
+
+Parameters:
+  TargetUrl:
+    Type: String
+    Default: https://books.toscrape.com/
+    Description: Public page scraped on each invocation. Host must be books.toscrape.com.
+  ResultsPrefix:
+    Type: String
+    Default: scrapes
+    Description: S3 key prefix for stored JSON results.
+
+Globals:
+  Function:
+    Timeout: 30
+    MemorySize: 256
+    Runtime: python3.12
+    Architectures:
+      - x86_64
+
+Resources:
+  ResultsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules:
+          - ObjectOwnership: BucketOwnerEnforced
+      Tags:
+        - Key: Project
+          Value: serverless-web-scraping
+
+  ResultsBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ResultsBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource:
+              - !GetAtt ResultsBucket.Arn
+              - !Sub "${ResultsBucket.Arn}/*"
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  ScraperFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${AWS::StackName}-scraper"
+      Description: Scrapes books.toscrape.com and stores JSON results in S3.
+      CodeUri: src/
+      Handler: app.lambda_handler
+      Environment:
+        Variables:
+          TARGET_URL: !Ref TargetUrl
+          RESULTS_BUCKET: !Ref ResultsBucket
+          RESULTS_PREFIX: !Ref ResultsPrefix
+      Policies:
+        - Statement:
+            - Sid: WriteScrapeResults
+              Effect: Allow
+              Action:
+                - s3:PutObject
+              Resource: !Sub "${ResultsBucket.Arn}/${ResultsPrefix}/*"
+      Events:
+        DailyScrape:
+          Type: Schedule
+          Properties:
+            Name: !Sub "${AWS::StackName}-daily-scrape"
+            Description: Run the scraper once per day to keep request volume low.
+            Schedule: rate(1 day)
+            Enabled: true
+
+  ScraperLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub "/aws/lambda/${ScraperFunction}"
+      RetentionInDays: 14
+
+Outputs:
+  ScraperFunctionName:
+    Description: Lambda function that performs the scrape.
+    Value: !Ref ScraperFunction
+  ScraperFunctionArn:
+    Description: ARN of the scraper Lambda function.
+    Value: !GetAtt ScraperFunction.Arn
+  ResultsBucketName:
+    Description: Private S3 bucket that stores scrape results.
+    Value: !Ref ResultsBucket
+  TargetUrl:
+    Description: Page scraped by the function.
+    Value: !Ref TargetUrl
